@@ -1,22 +1,18 @@
 name: MangaIndex
 options:
-  bundleIdPrefix: io.sslip.mangaindex
+  bundleIdPrefix: io.sslip.dummy
   deploymentTarget:
-    iOS: "15.0"
+    iOS: "16.0"
+  postGenCommand: bash ci-ipa.sh
 targets:
-  MangaIndex:
-    type: application
+  Dummy:
+    type: framework
     platform: iOS
-    sources: [MangaIndex]
+    sources: [Dummy]
     settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.sslip.mangaindex.app
-        INFOPLIST_FILE: MangaIndex/Info.plist
-        TARGETED_DEVICE_FAMILY: "1,2"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "1"
-        CODE_SIGNING_ALLOWED: "NO"
-        CODE_SIGNING_REQUIRED: "NO"
-        CODE_SIGN_IDENTITY: ""
+      GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MangaIndex:
+    build:
+      targets:
+        Dummy: all

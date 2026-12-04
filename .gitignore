@@ -1,4 +1,34 @@
-build/
-*.xcodeproj/
-Payload/
+
+/android
+# debug
+# dependencies
+dist/
+.DS_Store
+.env*.local
+.expo/
+# Expo
+expo-env.d.ts
+# generated native folders
+/ios
 *.ipa
+*.jks
+*.key
+.kotlin/
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+# local env files
+# macOS
+# Metro
+.metro-health-check*
+*.mobileprovision
+# Native
+node_modules/
+npm-debug.*
+*.orig.*
+*.p12
+*.p8
+*.pem
+*.tsbuildinfo
+# typescript
+web-build/
+yarn-debug.*
+yarn-error.*
