@@ -7,6 +7,7 @@ echo "== using $XC"; xcodebuild -version; node -v
 START=$(date +%s)
 set -e
 npm ci --no-audit --no-fund >/dev/null 2>&1 || npm install --no-audit --no-fund >/dev/null
+python3 ci/patch-jsi.py
 node -e "const j=require('./app.json');j.expo.updates={...(j.expo.updates||{}),enabled:false};require('fs').writeFileSync('app.json',JSON.stringify(j,null,2))"
 CI=1 npx expo prebuild -p ios --clean 2>&1 | tail -30
 set +e
@@ -19,10 +20,10 @@ build() { # $1 xcode app, $2.. extra settings
   xcodebuild -workspace MangaIndex.xcworkspace -scheme MangaIndex -configuration Release -sdk iphoneos \
     -destination 'generic/platform=iOS' -derivedDataPath ../build \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" "$@" build > ../xb.log 2>&1
-  local rc=$?; grep -E "error:|BUILD (SUCCEEDED|FAILED)" ../xb.log | sort -u | head -15; return $rc
+  local rc=$?; grep -E "error:|BUILD (SUCCEEDED|FAILED)" ../xb.log | sort -u | head -40; return $rc
 }
 OK=0
-for X in $(ls -d /Applications/Xcode_26*.app | sort -Vr); do
+for X in $(ls -d /Applications/Xcode_26.3.0.app); do
   build "$X" && { OK=1; break; }
 done
 if [ $OK = 0 ]; then
