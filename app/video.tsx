@@ -11,6 +11,7 @@ import { C, Press, haptic } from "../lib/ui";
 import { Card, Video, num, toVideo } from "../lib/Videos";
 import { applyVideoFilter } from "../lib/vbus";
 import { Heart } from "../lib/likes";
+import { clock, get as histGet, record } from "../lib/history";
 
 const NAMES: Record<string, string> = { missav: "MissAV", kanav: "KanAV", hanime: "Hanime", mrds: "每日大赛", cg51: "51CG", pinse: "91拼色", xsj: "国产传媒" };
 const srcName = (s: string) => NAMES[s] || s;
@@ -19,7 +20,7 @@ const ep = (t: string) => { const m = t.replace(/\s*\[[^\]]*\]\s*$/, "").match(/
 
 // Plays straight from the source CDN (URL from /api/video/play); bytes never pass through our server.
 export default function VideoScreen() {
-  const prm = useLocalSearchParams<{ id: string; title: string; url: string; cover?: string }>();
+  const prm = useLocalSearchParams<{ id: string; title: string; url: string; cover?: string; t?: string }>();
   const { id, url } = prm;
   const { width } = useWindowDimensions(), h = width * 9 / 16, ins = useSafeAreaInsets(), router = useRouter();
   const src = id.split(":")[0];
@@ -28,6 +29,7 @@ export default function VideoScreen() {
   const [state, setState] = useState<"loading" | "ok" | "none" | "error">("loading");
   const player = useVideoPlayer(null, (p) => { p.staysActiveInBackground = false; });
   const title = d?.title || prm.title;
+  const titleRef = useRef(prm.title || ""); titleRef.current = title || "";
   const srcRef = useRef<any>(null), bg = useRef<{ t: number; playing: boolean } | null>(null), alive = useRef(true), fg = useRef<any>(null);
   const vref = useRef<VideoView>(null);
   // 12-03: double-tap the inline player → fullscreen; single taps still reach the native controls.
@@ -43,7 +45,24 @@ export default function VideoScreen() {
       player.replace(srcRef.current);
       player.play();
     }).catch(() => setState("none"));
-    const sub = player.addListener("statusChange", ({ status }: any) => { if (status === "readyToPlay") setState("ok"); if (status === "error") setState("error"); });
+    let seeked = false;
+    const sub = player.addListener("statusChange", ({ status }: any) => {
+      if (status === "readyToPlay") { setState("ok");
+        // 阅读历史 resume: jump to where it stopped (only once, and not if it was basically finished)
+        const t0 = Number(prm.t || histGet("video:" + id)?.params.t || 0);
+        if (!seeked && t0 > 5) { seeked = true; const seek = () => { try { const dur = player.duration || 0; if ((!dur || t0 < dur - 10) && (player.currentTime || 0) < t0 - 2) player.currentTime = t0; } catch {} };
+          seek(); setTimeout(() => alive.current && seek(), 1200); } // retry once: HLS may not be seekable / know its duration yet
+      }
+      if (status === "error") setState("error"); });
+    // 阅读历史: remember this video and where playback is, every 5 s and on leave.
+    const last = { t: 0, dur: 0, started: false };
+    const hist = () => { let t = last.t, dur = last.dur; try { t = player.currentTime || 0; dur = player.duration || 0; last.t = t; last.dur = dur; if (t > 1) last.started = true; } catch {}
+      const at = last.started ? t : Number(prm.t || histGet("video:" + id)?.params.t || 0); // once playing, record the real spot (even 0 after a restart)
+      record({ key: "video:" + id, kind: "video", title: titleRef.current || prm.title || "", cover: prm.cover || undefined,
+        sub: at > 1 ? `看到 ${clock(at)}${dur ? " / " + clock(dur) : ""}` : "刚打开", pct: dur && at ? Math.min(1, at / dur) : undefined,
+        path: "/video", params: { id, title: titleRef.current || prm.title || "", url: url || "", cover: prm.cover || "", t: String(Math.floor(at)) } }); };
+    hist();
+    const hv = setInterval(() => { if (alive.current) hist(); }, 5000);
     api<any>(`/api/video/item/${id}`).then((x) => {
       setD(x); setFav(!!x.faved);
       const tag = (x.tags || []).find((t: string) => !["中字", "单体", "独家", "NTR"].includes(t));
@@ -74,7 +93,7 @@ export default function VideoScreen() {
         safe(() => { player.replace(srcRef.current); player.currentTime = t; player.play(); }, undefined);
       }, 1500);
     });
-    return () => { alive.current = false; if (fg.current) clearTimeout(fg.current); sub.remove(); app.remove(); };
+    return () => { if (alive.current) hist(); clearInterval(hv); alive.current = false; if (fg.current) clearTimeout(fg.current); sub.remove(); app.remove(); };
   }, []);
 
   const go = (v: Video) => router.replace({ pathname: "/video", params: { id: v.id, title: v.title, url: v.url, cover: v.cover || "" } });

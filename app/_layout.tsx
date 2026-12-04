@@ -39,6 +39,7 @@ export default function Root() {
             <Stack.Screen name="webnovel/[id]" options={{ title: "", headerShown: true }} />
             <Stack.Screen name="server" options={{ title: "服务器状态", headerShown: true }} />
             <Stack.Screen name="devices" options={{ title: "设备审批", headerShown: true }} />
+            <Stack.Screen name="history" options={{ title: "阅读历史", headerShown: true }} />
             <Stack.Screen name="lnovel/[id]" options={{ title: "", headerShown: true }} />
             <Stack.Screen name="lnread" options={{ headerShown: false, animation: "slide_from_right" }} />
             <Stack.Screen name="novelread" options={{ headerShown: false, animation: "slide_from_right" }} />

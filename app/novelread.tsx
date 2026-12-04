@@ -2,9 +2,10 @@
 // Apple Books-style UI (lib/BookReader).
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import BookReader, { BContent } from "../lib/BookReader";
 import { api } from "../lib/api";
+import { record } from "../lib/history";
 
 type Ch = { id: string; title: string; vol?: string; locked?: boolean; src?: string; name?: string };
 type Text_ = { title: string; paras: string[]; name: string; chars: number; error?: string; locked?: boolean };
@@ -21,17 +22,19 @@ const get = (k: string) => {
 };
 
 export default function NovelRead() {
-  const { book, i: i0 } = useLocalSearchParams<{ book: string; i: string }>();
+  const { book, i: i0, title: t0, cover: cv0 } = useLocalSearchParams<{ book: string; i: string; title?: string; cover?: string }>();
+  const meta = useRef({ title: t0 || "", cover: cv0 || "" });
   const [toc, setToc] = useState<Ch[]>([]), [bookTitle, setBookTitle] = useState("");
   const [i, setI] = useState(Number(i0) || 0), [t, setT] = useState<BContent>(null), [tick, setTick] = useState(0);
   useEffect(() => {
-    api<{ title: string; toc: Ch[] }>(`/api/webnovel/book/${encodeURIComponent(book)}`).then((b) => { setToc(b.toc || []); setBookTitle(b.title); }).catch(() => {});
+    api<{ title: string; cover?: string; toc: Ch[] }>(`/api/webnovel/book/${encodeURIComponent(book)}`).then((b) => { meta.current = { title: b.title || meta.current.title, cover: b.cover || meta.current.cover }; setToc(b.toc || []); setBookTitle(b.title); }).catch(() => {});
   }, [book]);
   useEffect(() => {
     const c = toc[i];
     if (!c) return;
     setT(null);
     AsyncStorage.setItem("wnProgress:" + book, JSON.stringify({ i, title: c.title, at: Date.now() })).catch(() => {});
+    record({ key: "webnovel:" + book, kind: "webnovel", title: meta.current.title, cover: meta.current.cover || undefined, sub: c.title, pct: toc.length ? (i + 1) / toc.length : undefined, path: "/novelread", params: { book, i: String(i), title: meta.current.title, cover: meta.current.cover } });
     if (c.locked) { setT({ title: c.title, items: [], error: "付费章节", locked: true }); return; }
     let live = true;
     get(c.id).then((x) => live && setT(x.error ? { title: c.title, items: [], error: x.error, locked: x.locked } : { title: x.title || c.title, items: (x.paras || []).map((p) => ({ t: p })), sub: x.name }));

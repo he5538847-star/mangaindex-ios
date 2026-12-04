@@ -26,7 +26,7 @@ export default function LNovelPage() {
     </View>
   );
   const toc: Ch[] = (b.volumes || []).flatMap((v) => v.chapters.map((c) => ({ ...c, vol: v.name })));
-  const go = (cid: string) => router.push({ pathname: "/lnread", params: { nid: id, cid, title: b.title } });
+  const go = (cid: string) => router.push({ pathname: "/lnread", params: { nid: id, cid, title: b.title, cover: b.cover || "" } });
   const head = (
     <View style={{ padding: 16 }}>
       <View style={{ flexDirection: "row" }}>

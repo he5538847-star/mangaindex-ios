@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useState } from "react";
+import { mangaItem, record } from "./history";
 
 export type Book = { source: string; id: string; title: string; cover?: string; addedAt: number };
 export type Progress = { chapterId: string; chapterTitle: string; page: number; offset?: number; total: number; at: number; title: string; cover?: string; read?: string[] };
@@ -29,6 +30,7 @@ export function saveProgress(s: string, id: string, p: Progress) {
   p.read = old.includes(p.chapterId) ? old : [...old, p.chapterId].slice(-2000);
   prog = { ...prog, [k(s, id)]: p };
   AsyncStorage.setItem(PROG, JSON.stringify(prog)); emit();
+  record(mangaItem(k(s, id), p));
 }
 export function dropProgress(key: string) { const n = { ...prog }; delete n[key]; prog = n; AsyncStorage.setItem(PROG, JSON.stringify(prog)); emit(); }
 export function restore(b?: Book, key?: string, p?: Progress) {

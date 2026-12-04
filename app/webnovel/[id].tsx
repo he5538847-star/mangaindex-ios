@@ -29,7 +29,7 @@ export default function WebNovel() {
   useEffect(load, [id]);
   const [prog, setProg] = useState<{ i: number; title: string } | null>(null);
   useFocusEffect(useCallback(() => { AsyncStorage.getItem("wnProgress:" + id).then((v) => setProg(v ? JSON.parse(v) : null)).catch(() => {}); }, [id]));
-  const open_ = (i: number) => router.push({ pathname: "/novelread", params: { book: id, i: String(i) } });
+  const open_ = (i: number) => router.push({ pathname: "/novelread", params: { book: id, i: String(i), title: b?.title || "", cover: b?.cover || "" } });
   if (!b) return (
     <View style={{ flex: 1, backgroundColor: C.bg, alignItems: "center", justifyContent: "center" }}>
       <Stack.Screen options={{ title: "" }} />

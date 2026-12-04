@@ -9,10 +9,11 @@ import { useAuth } from "../../../lib/auth";
 import { Cover } from "../../../lib/Cover";
 import { Book, checkUpdates, dropProgress, fresh, k, restore, toggleShelf, useStore } from "../../../lib/store";
 import { C, Press, haptic, TAB_PAD } from "../../../lib/ui";
+import { HItem, KIND_NAME, putBack, remove as dropHist, useHistory, when } from "../../../lib/history";
 
 export default function Shelf() {
   const router = useRouter(), nav = useNavigation(), { width } = useWindowDimensions();
-  const { shelf, prog } = useStore(), { user, setUser } = useAuth();
+  const { shelf, prog } = useStore(), { user, setUser } = useAuth(), { items: hist } = useHistory();
   const cols = 3, cw = (width - 32 - 20) / cols;
   const recent = Object.entries(prog).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
   const [undo, setUndo] = useState<{ label: string; run: () => void } | null>(null), timer = useRef<any>(null);
@@ -36,6 +37,13 @@ export default function Shelf() {
 
   const resume = (key: string) => { const [s, ...r] = key.split(":"), id = r.join(":"), p = prog[key];
     router.push({ pathname: "/read/[source]/[id]", params: { source: s, id, ch: p.chapterId, page: String(p.page), off: String(p.offset ?? 0), title: p.title, cover: p.cover || "" } }); };
+  const openHist = (h: HItem) => router.push({ pathname: h.path as any, params: h.params });
+  const histMenu = (h: HItem) => ActionSheetIOS.showActionSheetWithOptions({ title: h.title, options: [h.kind === "video" ? "视频详情" : "作品详情", "删除这条记录", "取消"], destructiveButtonIndex: 1, cancelButtonIndex: 2, userInterfaceStyle: "dark" }, (i) => {
+    const p = h.params;
+    if (i === 0) { if (h.kind === "manga") router.push({ pathname: "/work/[source]/[id]", params: { source: p.source, id: p.id, title: h.title, cover: h.cover || "" } });
+      else if (h.kind === "video") openHist(h); else if (h.kind === "lnovel") router.push({ pathname: "/lnovel/[id]", params: { id: p.nid } }); else router.push({ pathname: "/webnovel/[id]", params: { id: p.book } }); }
+    if (i === 1) { const old = dropHist(h.key); if (old) offerUndo(`已删除「${h.title}」的记录`, () => putBack(old)); }
+  });
   const remove = (b: Book) => { toggleShelf(b); haptic.warn(); offerUndo(`已移出「${b.title}」`, () => restore(b)); };
 
   return (
@@ -54,26 +62,29 @@ export default function Shelf() {
             <Text style={{ color: C.dim, fontSize: 18 }}>›</Text>
           </Pressable>
         )}
-        {!!recent.length && <>
-          <Text style={{ color: C.text, fontSize: 20, fontWeight: "700", marginTop: 8, marginBottom: 10 }}>继续阅读</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", marginTop: 18, marginBottom: 10 }}>
+          <Text style={{ color: C.text, fontSize: 20, fontWeight: "700", flex: 1 }}>阅读历史{hist.length ? ` · ${hist.length}` : ""}</Text>
+          {!!hist.length && <Pressable hitSlop={12} onPress={() => { haptic.select(); router.push("/history"); }}><Text style={{ color: C.accent, fontSize: 16 }}>全部 ›</Text></Pressable>}
+        </View>
+        {!hist.length && <Text style={{ color: C.dim }}>看过的漫画、视频、小说会自动记在这里，点一下接着看。</Text>}
+        {!!hist.length && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} snapToInterval={120} decelerationRate="fast">
-            {recent.map(([key, p]) => (
-              <Press key={key} delayLongPress={350} onPress={() => resume(key)} style={{ width: 108, marginRight: 12 }}
-                onLongPress={() => { haptic.long(); ActionSheetIOS.showActionSheetWithOptions({ title: p.title, options: ["作品详情", "移出阅读记录", "取消"], destructiveButtonIndex: 1, cancelButtonIndex: 2, userInterfaceStyle: "dark" }, (i) => {
-                  const [s0, ...r] = key.split(":");
-                  if (i === 0) router.push({ pathname: "/work/[source]/[id]", params: { source: s0, id: r.join(":"), title: p.title || "", cover: p.cover || "" } });
-                  if (i === 1) { const old = prog[key]; dropProgress(key); offerUndo(`已移出「${old.title}」的记录`, () => restore(undefined, key, old)); }
-                }); }}>
-                <Cover uri={p.cover} title={p.title} w={108} />
-                <View style={{ height: 3, backgroundColor: C.line, borderRadius: 2, marginTop: 6, overflow: "hidden" }}>
-                  <View style={{ width: `${Math.min(100, ((p.page + 1) / Math.max(1, p.total)) * 100)}%`, height: 3, backgroundColor: C.accent }} />
+            {hist.slice(0, 20).map((h) => (
+              <Press key={h.key} delayLongPress={350} onPress={() => openHist(h)} style={{ width: 108, marginRight: 12 }}
+                onLongPress={() => { haptic.long(); histMenu(h); }}>
+                <View>
+                  <Cover uri={h.cover} title={h.title} w={108} />
+                  {h.kind !== "manga" && <Text style={{ position: "absolute", top: 6, left: 6, backgroundColor: "rgba(0,0,0,0.6)", color: "#fff", fontSize: 10, fontWeight: "700", paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6, overflow: "hidden" }}>{KIND_NAME[h.kind]}</Text>}
                 </View>
-                <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, marginTop: 5 }}>{p.title}</Text>
-                <Text numberOfLines={1} style={{ color: C.dim, fontSize: 11 }}>{p.chapterTitle} · 第 {p.page + 1} 页</Text>
+                <View style={{ height: 3, backgroundColor: C.line, borderRadius: 2, marginTop: 6, overflow: "hidden" }}>
+                  <View style={{ width: `${Math.round((h.pct ?? 0) * 100)}%`, height: 3, backgroundColor: C.accent }} />
+                </View>
+                <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, marginTop: 5 }}>{h.title || "未命名"}</Text>
+                <Text numberOfLines={1} style={{ color: C.dim, fontSize: 11 }}>{h.sub || when(h.at)}</Text>
               </Press>
             ))}
           </ScrollView>
-        </>}
+        )}
         <Text style={{ color: C.text, fontSize: 20, fontWeight: "700", marginTop: 22, marginBottom: 10 }}>收藏{shelf.length ? ` · ${shelf.length}` : ""}</Text>
         {!shelf.length && <Text style={{ color: C.dim }}>在作品页点「加书架」，会出现在这里。</Text>}
         <View style={{ flexDirection: "row", flexWrap: "wrap" }}>

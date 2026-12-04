@@ -1,9 +1,10 @@
 // 轻小说 reader: text + 插图 from /api/novel/work/:nid/chapter/:cid, Apple Books-style UI (lib/BookReader).
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Stack, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import BookReader, { BChapter, BContent, BItem } from "../lib/BookReader";
 import { api } from "../lib/api";
+import { record } from "../lib/history";
 
 type Ch = { title: string; items: BItem[]; prev: string | null; next: string | null; error?: string };
 const cache = new Map<string, Promise<Ch>>();
@@ -19,13 +20,15 @@ const get = (nid: string, cid: string) => {
 };
 
 export default function LNRead() {
-  const { nid, cid: c0, title: t0 } = useLocalSearchParams<{ nid: string; cid: string; title?: string }>();
+  const { nid, cid: c0, title: t0, cover: cv0 } = useLocalSearchParams<{ nid: string; cid: string; title?: string; cover?: string }>();
+  const cover = useRef(cv0 || "");
   const [cid, setCid] = useState(c0), [ch, setCh] = useState<BContent>(null), [nav, setNav] = useState<{ prev: string | null; next: string | null }>({ prev: null, next: null });
   const [toc, setToc] = useState<BChapter[]>([]), [bookTitle, setBookTitle] = useState(t0 || "");
   const [tick, setTick] = useState(0);
+  const bookTitleRef = useRef(t0 || ""); useEffect(() => { bookTitleRef.current = bookTitle; }, [bookTitle]);
   useEffect(() => {
-    api<{ title?: string; volumes: { name: string; chapters: { id: string; title: string }[] }[] }>(`/api/novel/work/${nid}`)
-      .then((b) => { if (b.title) setBookTitle(b.title); setToc((b.volumes || []).flatMap((v) => v.chapters.map((c) => ({ id: c.id, title: c.title, note: v.name })))); })
+    api<{ title?: string; cover?: string; volumes: { name: string; chapters: { id: string; title: string }[] }[] }>(`/api/novel/work/${nid}`)
+      .then((b) => { if (b.title) setBookTitle(b.title); if (b.cover) cover.current = b.cover; setToc((b.volumes || []).flatMap((v) => v.chapters.map((c) => ({ id: c.id, title: c.title, note: v.name })))); })
       .catch(() => {});
   }, [nid]);
   useEffect(() => {
@@ -34,7 +37,8 @@ export default function LNRead() {
       if (!live) return;
       setCh(x.error ? { title: "", items: [], error: x.error } : { title: x.title, items: x.items });
       setNav({ prev: x.prev, next: x.next });
-      if (!x.error) { AsyncStorage.setItem("lnProgress:" + nid, JSON.stringify({ cid, title: x.title })).catch(() => {}); if (x.next) get(nid, x.next); }
+      if (!x.error) { AsyncStorage.setItem("lnProgress:" + nid, JSON.stringify({ cid, title: x.title })).catch(() => {});
+        record({ key: "lnovel:" + nid, kind: "lnovel", title: bookTitleRef.current, cover: cover.current || undefined, sub: x.title, path: "/lnread", params: { nid, cid, title: bookTitleRef.current, cover: cover.current } }); if (x.next) get(nid, x.next); }
     });
     return () => { live = false; };
   }, [cid, tick]);
