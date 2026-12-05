@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { cap } from "./lru";
 // Stale-while-revalidate: in-flight requests are shared (detail page + reader + press-in prefetch
 // never ask twice), results persist on disk so a revisit renders instantly, then refresh quietly.
 const mem = new Map<string, { at: number; v: any }>(), inflight = new Map<string, Promise<any>>();
@@ -10,7 +11,7 @@ export async function peek<T>(key: string): Promise<{ at: number; v: T } | null>
 }
 export function fetchShared<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const f = inflight.get(key); if (f) return f;
-  const p = fn().then((v) => { const d = { at: Date.now(), v }; mem.set(key, d); AsyncStorage.setItem(DISK + key, JSON.stringify(d)).catch(() => {}); return v; })
+  const p = fn().then((v) => { const d = { at: Date.now(), v }; mem.set(key, d); cap(mem, 300); AsyncStorage.setItem(DISK + key, JSON.stringify(d)).catch(() => {}); return v; })
     .finally(() => inflight.delete(key));
   inflight.set(key, p); return p;
 }

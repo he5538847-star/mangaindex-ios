@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useState } from "react";
 import { mangaItem, record } from "./history";
+import { synced } from "./cloud";
 
 export type Book = { source: string; id: string; title: string; cover?: string; addedAt: number };
 export type Progress = { chapterId: string; chapterTitle: string; page: number; offset?: number; total: number; at: number; title: string; cover?: string; read?: string[] };
@@ -15,6 +16,28 @@ const loading = (async () => {
 })();
 export const k = (s: string, id: string) => `${s}:${id}`;
 
+// 12-05: 书架 and 阅读进度 also live in the account (lib/cloud), newest change wins per work.
+const saveShelf = () => AsyncStorage.setItem(SHELF, JSON.stringify(shelf)).catch(() => {});
+const saveProg = () => AsyncStorage.setItem(PROG, JSON.stringify(prog)).catch(() => {});
+const shelfCloud = synced("shelf", {
+  ready: loading,
+  local: () => Object.fromEntries(shelf.map((b) => [k(b.source, b.id), { v: b, t: b.addedAt }])),
+  apply: (ch) => {
+    for (const c of ch) { shelf = shelf.filter((x) => k(x.source, x.id) !== c.id); if (c.v && k(c.v.source, c.v.id) === c.id) shelf.push(c.v as Book); }
+    shelf = [...shelf].sort((x, y) => y.addedAt - x.addedAt); saveShelf(); emit();
+  },
+});
+const progCloud = synced("progress", {
+  ready: loading,
+  local: () => Object.fromEntries(Object.entries(prog).map(([key, p]) => [key, { v: { ...p, read: p.read?.slice(-150) }, t: p.at }])),
+  apply: (ch) => {
+    const n = { ...prog };
+    for (const c of ch) { if (!c.v) delete n[c.id]; else n[c.id] = { ...c.v, read: [...new Set([...(prog[c.id]?.read || []), ...(c.v.read || [])])].slice(-2000) }; }
+    prog = n; saveProg(); emit();
+  },
+}, 10000);
+const progOut = (p: Progress) => ({ ...p, read: p.read?.slice(-150) });   // keep each entry small
+
 export function useStore() {
   const [, set] = useState(0);
   useEffect(() => { const f = () => set((n) => n + 1); subs.add(f); loading.then(f); return () => { subs.delete(f); }; }, []);
@@ -23,19 +46,19 @@ export function useStore() {
 export function toggleShelf(b: Omit<Book, "addedAt">) {
   const has = shelf.some((x) => x.source === b.source && x.id === b.id);
   shelf = has ? shelf.filter((x) => !(x.source === b.source && x.id === b.id)) : [{ ...b, addedAt: Date.now() }, ...shelf];
-  AsyncStorage.setItem(SHELF, JSON.stringify(shelf)); emit(); return !has;
+  saveShelf(); emit(); shelfCloud.changed(k(b.source, b.id), has ? undefined : shelf[0]); return !has;
 }
 export function saveProgress(s: string, id: string, p: Progress) {
   const old = prog[k(s, id)]?.read || [];
   p.read = old.includes(p.chapterId) ? old : [...old, p.chapterId].slice(-2000);
   prog = { ...prog, [k(s, id)]: p };
-  AsyncStorage.setItem(PROG, JSON.stringify(prog)); emit();
+  saveProg(); emit(); progCloud.changed(k(s, id), progOut(p));
   record(mangaItem(k(s, id), p));
 }
-export function dropProgress(key: string) { const n = { ...prog }; delete n[key]; prog = n; AsyncStorage.setItem(PROG, JSON.stringify(prog)); emit(); }
+export function dropProgress(key: string) { const n = { ...prog }; delete n[key]; prog = n; saveProg(); emit(); progCloud.changed(key); }
 export function restore(b?: Book, key?: string, p?: Progress) {
-  if (b && !shelf.some((x) => x.source === b.source && x.id === b.id)) { shelf = [b, ...shelf].sort((x, y) => y.addedAt - x.addedAt); AsyncStorage.setItem(SHELF, JSON.stringify(shelf)); }
-  if (key && p) { prog = { ...prog, [key]: p }; AsyncStorage.setItem(PROG, JSON.stringify(prog)); }
+  if (b && !shelf.some((x) => x.source === b.source && x.id === b.id)) { shelf = [b, ...shelf].sort((x, y) => y.addedAt - x.addedAt); saveShelf(); shelfCloud.changed(k(b.source, b.id), b); }
+  if (key && p) { prog = { ...prog, [key]: p }; saveProg(); progCloud.changed(key, progOut(p)); }
   emit();
 }
 // Chapter counts for 「新 N 话」: seen = count when last opened, latest = last check.

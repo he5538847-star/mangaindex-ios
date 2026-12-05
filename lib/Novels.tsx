@@ -58,14 +58,14 @@ export function Novels({ tabs, q }: { tabs: ReactNode; q: string }) {
       const r = await api<any>("/api/novel/search?" + new URLSearchParams(prm), { signal: ac.signal });
       if (n !== serial.current) return;
       const ids = new Set<string>();   // 12-04: never the same book twice, even inside one page
-      const add: LNovel[] = (r.items || []).filter((x: LNovel) => !(x.tags || []).includes("NTR") && !ids.has(x.id) && !!ids.add(x.id));
+      const add: LNovel[] = (r.items || []).filter((x: LNovel) => !ids.has(x.id) && !!ids.add(x.id));
       if (sort === "random") markSeen(add.map((x) => x.id));
       setItems((o) => { if (p === 1) return add; const have = new Set(o.map((y) => y.id)); return [...o, ...add.filter((x) => !have.has(x.id))]; });
       setPage(p); setTotal(r.total || 0); setNote(r.window_ready === false ? `这个时间范围的数据还在积累（${r.data_from || "11-28"} 起每天记录），先看「累计」。` :
         [w !== "all" && sort === "quality" ? "按这段时间新增推荐票排" : "", w !== "all" && sort === "rating" ? "评分没有按时间的数据，这里按这段时间新增评价人数排" : "",
          r.partial_from ? `数据从 ${String(r.partial_from).slice(5)} 开始记录，还不满这个时间范围，现在按 ${String(r.partial_from).slice(5)} 至今的真实增量排` : "", r.note || ""].filter(Boolean).join("；"));
       Image.prefetch(add.map((x) => img(x.cover)).filter(Boolean) as string[], "memory-disk").catch(() => {});
-      if (p === 1 && !cat && !q.trim() && r.facets?.tags) setCats([["", "全部分类"], ...r.facets.tags.filter(([k]: [string, number]) => k !== "NTR").slice(0, 60).map(([k, c]: [string, number]) => [k, `${k} ${c}`] as Opt)]);
+      if (p === 1 && !cat && !q.trim() && r.facets?.tags) setCats([["", "全部分类"], ...r.facets.tags.slice(0, 60).map(([k, c]: [string, number]) => [k, `${k} ${c}`] as Opt)]);
     } catch (e: any) { if (n === serial.current) setErr(e?.name === "AbortError" ? "加载超时" : e.message || "加载失败"); }
     clearTimeout(tmo);
     if (n === serial.current) setBusy(false);

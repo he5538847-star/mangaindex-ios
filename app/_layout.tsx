@@ -6,6 +6,8 @@ import { ActivityIndicator, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { me } from "../lib/api";
 import { syncLikes } from "../lib/likes";
+import { syncAll } from "../lib/cloud";
+import "../lib/history"; import "../lib/store"; import "../lib/prefs";   // register their cloud lists before the first sync
 import { C } from "../lib/ui";
 import { AuthCtx } from "../lib/auth";
 
@@ -16,7 +18,7 @@ export default function Root() {
   const seg = useSegments(), router = useRouter();
   const refresh = async () => { try { setUser(await me()); } catch { setUser(null); } };
   useEffect(() => { refresh(); }, []);
-  useEffect(() => { if (user !== undefined) SplashScreen.hideAsync().catch(() => {}); if (user) syncLikes(); }, [user]);
+  useEffect(() => { if (user !== undefined) SplashScreen.hideAsync().catch(() => {}); if (user) { syncLikes(); syncAll(); } }, [user]);
   useEffect(() => {
     if (user === undefined) return;
     const atLogin = seg[0] === "login";

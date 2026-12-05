@@ -1,10 +1,11 @@
 // 阅读历史 (12-04): one list for everything opened — 漫画, 视频, 轻小说, 网文 — newest first.
-// Local only (AsyncStorage "history.v1"), like the shelf. Tapping an entry resumes where it stopped:
+// Stored on the phone (AsyncStorage "history.v1") and, since 12-05, in the account too (lib/cloud) so a new phone keeps it. Tapping an entry resumes where it stopped:
 // manga → reader at chapter/page/offset; video → player at the saved second; novels → reader at the chapter
 // (BookReader restores the spot inside the chapter itself).
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
+import { synced } from "./cloud";
 
 export type HKind = "manga" | "video" | "lnovel" | "webnovel";
 export type HItem = {
@@ -49,6 +50,16 @@ const loading = (async () => {
   ready = true; emit();
 })();
 
+const cloud = synced("history", {
+  ready: loading,
+  local: () => Object.fromEntries(items.map((x) => [x.key, { v: x, t: x.at }])),
+  apply: (ch) => {
+    let next = items;
+    for (const c of ch) { next = next.filter((x) => x.key !== c.id); if (c.v && c.v.key === c.id) next.push(c.v as HItem); }
+    items = next.sort((x, y) => y.at - x.at).slice(0, MAX); persist(); emit();
+  },
+}, 15000);
+
 export function mangaItem(key: string, p: { chapterId: string; chapterTitle: string; page: number; offset?: number; total: number; at: number; title: string; cover?: string }): HItem {
   const [source, ...r] = key.split(":"), id = r.join(":");
   return {
@@ -65,13 +76,13 @@ export function record(it: Omit<HItem, "at"> & { at?: number }) {
   const old = items.find((x) => x.key === it.key);
   const n: HItem = { ...old, ...it, title: it.title || old?.title || "", cover: it.cover || old?.cover, at: it.at ?? Date.now() } as HItem;
   items = [n, ...items.filter((x) => x.key !== it.key)].slice(0, MAX);
-  persist(); emit();
+  persist(); emit(); cloud.changed(n.key, n);
 }
 export const get = (key: string) => items.find((x) => x.key === key);
-export function remove(key: string) { const old = items.find((x) => x.key === key); items = items.filter((x) => x.key !== key); persist(); emit(); return old; }
-export function putBack(it: HItem) { if (items.some((x) => x.key === it.key)) return; items = [it, ...items].sort((a, b) => b.at - a.at).slice(0, MAX); persist(); emit(); } // reopened since the delete: keep the newer row
-export function clearAll(kind?: HKind) { const old = items; items = kind ? items.filter((x) => x.kind !== kind) : []; persist(); emit(); return old; }
-export function restoreAll(list: HItem[]) { items = [...items, ...list.filter((x) => !items.some((y) => y.key === x.key))].sort((a, b) => b.at - a.at).slice(0, MAX); persist(); emit(); }
+export function remove(key: string) { const old = items.find((x) => x.key === key); items = items.filter((x) => x.key !== key); persist(); emit(); if (old) cloud.changed(key); return old; }
+export function putBack(it: HItem) { if (items.some((x) => x.key === it.key)) return; items = [it, ...items].sort((a, b) => b.at - a.at).slice(0, MAX); persist(); emit(); cloud.changed(it.key, it); } // reopened since the delete: keep the newer row
+export function clearAll(kind?: HKind) { const old = items; items = kind ? items.filter((x) => x.kind !== kind) : []; persist(); emit(); old.filter((x) => !items.includes(x)).forEach((x) => cloud.changed(x.key)); return old; }
+export function restoreAll(list: HItem[]) { const add = list.filter((x) => !items.some((y) => y.key === x.key)); items = [...items, ...add].sort((a, b) => b.at - a.at).slice(0, MAX); persist(); emit(); add.forEach((x) => cloud.changed(x.key, x)); }
 
 export function useHistory() {
   const [, set] = useState(0);

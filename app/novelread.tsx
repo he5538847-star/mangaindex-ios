@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import BookReader, { BContent } from "../lib/BookReader";
 import { api } from "../lib/api";
 import { record } from "../lib/history";
+import { cap } from "../lib/lru";
 
 type Ch = { id: string; title: string; vol?: string; locked?: boolean; src?: string; name?: string };
 type Text_ = { title: string; paras: string[]; name: string; chars: number; error?: string; locked?: boolean };
@@ -14,7 +15,7 @@ const get = (k: string) => {
   let p = cache.get(k);
   if (!p) {
     p = api<Text_>(`/api/webnovel/chapter/${encodeURIComponent(k)}`).catch((e) => ({ error: e.message || "加载失败" } as Text_));
-    cache.set(k, p);
+    cache.set(k, p); cap(cache, 40);
     p.then((x) => x.error && !x.locked && cache.delete(k));
     if (cache.size > 30) cache.delete(cache.keys().next().value as string);
   }

@@ -16,6 +16,7 @@ import { DidYouMean, FuzzyTag, HText, LastOpened, clicked, opened } from "./sear
 import { newSeed, randomPage } from "./rnd";
 import { markSeen, prefParam, profile, seenList } from "./taste";
 import { Heart } from "./likes";
+import { cap } from "./lru";
 
 export type Video = { fuzzy?: boolean; hl?: string[]; date?: string; id: string; title: string; code: string; cover?: string; url: string; tags: string[]; views: number | null; rating: number | null; duration: string; sub: boolean; playable: boolean };
 type Opt = readonly [string, string];
@@ -191,15 +192,15 @@ export function Videos({ tabs, q, onQuery }: { tabs: ReactNode; q: string; onQue
         if (r.metric !== "random") r = await randomPage(`v|${prm.src}|${prm.q}|${prm.win}|${JSON.stringify(prm.flt || {})}`, p, seedRef.current, (pg) => get(pg, "new"));
       } else r = await get(p, prm.metric);
       if (n !== serial.current || keyRef.current !== k) return;
-      const add = (r.items || []).map(toVideo).filter((v: Video) => !v.tags.includes("NTR"));
+      const add = (r.items || []).map(toVideo);
       if (prm.metric === "random") markSeen(add.map((v: Video) => v.id));
       const prev = p === 1 ? [] : cache.get(k)?.items || [], seen = new Set<string>();
       const s = { items: [...prev, ...add].filter((v) => !seen.has(v.id) && !!seen.add(v.id)), page: p, more: r.more, at: Date.now() };
-      cache.set(k, s); setShown({ key: k, ...s });
+      cache.set(k, s); cap(cache, 60); setShown({ key: k, ...s });
       // 12-02 covers: warm the disk cache for this page's covers right away (cards below the fold appear already loaded)
       Image.prefetch(add.map((v: Video) => img(v.cover)).filter(Boolean) as string[], "memory-disk").catch(() => {}); if (p === 1) setSuggest(prm.q ? r.suggest || null : null);
       // MissAV menu values ("日本 AV", "日本 AV>一般") belong to the MissAV + KAV group only; in 其他 they duplicated 日本AV
-      if (p === 1 && r.facets) setFacets(Object.fromEntries(Object.entries(r.facets).map(([fk, v]: any) => [fk === "tags" ? "inc" : fk, (v || []).filter((x: any) => x[1] > 0 && x[0] !== "NTR" && !(fk === "cat" && prm.src !== G1 && isTree(x[0])))])));
+      if (p === 1 && r.facets) setFacets(Object.fromEntries(Object.entries(r.facets).map(([fk, v]: any) => [fk === "tags" ? "inc" : fk, (v || []).filter((x: any) => x[1] > 0 && !(fk === "cat" && prm.src !== G1 && isTree(x[0])))])));
     } catch (e: any) { if (n === serial.current && (late || e?.name !== "AbortError")) setErr(late ? "加载超时" : e.message || "加载失败"); }
     clearTimeout(tmo);
     if (n === serial.current) setBusy(false);
@@ -374,10 +375,13 @@ export function Videos({ tabs, q, onQuery }: { tabs: ReactNode; q: string; onQue
       <Text style={{ color: "#fff", fontSize: 16, fontWeight: "700" }}>🎲 随机</Text>
     </Pressable>
   );
+  const listRef = useRef<any>(null), topKey = useRef("");
+  // switching boards/filters keeps the list mounted (no remount flash) but jumps back to the top
+  useEffect(() => { if (shown.key && shown.key !== topKey.current) { topKey.current = shown.key; listRef.current?.scrollToOffset?.({ offset: 0, animated: false }); } }, [shown.key]);
   return (<View style={{ flex: 1 }}>{sheetEl}
     <CatDrawer open={drawer} onClose={() => setDrawer(false)} counts={facets.cat51} themes={(facets.inc || []).slice(0, 40)}
       cur={curCat} curTag={curTag} pick={pickCat} pickTag={pickTag} />
-    <FlashList key={shown.key} data={shown.key === key ? shown.items : []} numColumns={1} keyExtractor={(v) => v.id}
+    <FlashList ref={listRef} data={shown.key === key ? shown.items : []} numColumns={1} keyExtractor={(v) => v.id}
       contentInsetAdjustmentBehavior="automatic" keyboardDismissMode="on-drag" style={{ backgroundColor: C.bg }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: TAB_PAD }}
       ListHeaderComponent={header} onEndReachedThreshold={1.5}
       refreshing={false} onRefresh={() => { if (m.k === "random") setSeed(newSeed()); else { cache.delete(key); load(1, key, { src, metric: m.k, win: effWin, q: q.trim(), flt }); } }}

@@ -32,7 +32,7 @@ export function GlobalSearch({ q, onMore, onQuery }: { q: string; onMore: (board
       jobs.push(section("manga_main", { metric: "score", window: "all", page: 1, q: t }, ac.signal).then((r) => put({ key: "normal", title: "正经漫画", kind: "manga", items: r.items, total: r.total })).catch(() => {}));
       jobs.push(api<any>(`/api/section/video/search?${new URLSearchParams({ metric: "score", window: "all", page: "1", q: t })}`, { signal: ac.signal }).then((r) => {
         if (r.suggest && !ac.signal.aborted) setSuggest(r.suggest);
-        const vs: Video[] = (r.items || []).map(toVideo).filter((v: Video) => !v.tags.includes("NTR"));
+        const vs: Video[] = (r.items || []).map(toVideo);
         if (CODE.test(t)) { const n = t.toUpperCase().replace(/-?(\d+)$/, "-$1"); const hit = vs.find((v) => v.code.toUpperCase() === n); if (hit && !ac.signal.aborted) setDirect({ kind: "video", v: hit }); }
         const by: Record<string, Video[]> = {}; vs.forEach((v) => (by[groupOf(v.id.split(":")[0])] ||= []).push(v));
         const cnt: Record<string, number> = {}; (r.facets?.src || []).forEach((x: any) => { const g = groupOf(x[0]); cnt[g] = (cnt[g] || 0) + x[1]; });

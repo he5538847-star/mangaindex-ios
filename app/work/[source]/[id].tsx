@@ -18,14 +18,16 @@ export default function Detail() {
   const [desc, setDesc] = useState(false), [allTags, setAllTags] = useState(false);
   const [tries, setTries] = useState(0);
   // 12-02: never spin forever — if 目录 hasn't arrived in 12s, show a retry instead
-  useEffect(() => { const t = setTimeout(() => setChs((c) => { if (!c) setErr((x) => x || "读取超时"); return c; }), 12000); return () => clearTimeout(t); }, [source, id, tries]);
+  useEffect(() => { const t = setTimeout(() => setChs((c) => { if (!c) setErr((x) => x || "读取超时"); return c; }), 20000); return () => clearTimeout(t); }, [source, id, tries]);
   useEffect(() => {
     setErr("");
     swr(detailKey(source, id), () => detail(source, id), (v) => setIt(v)).catch((e) => setErr((x) => x || e.message));
     swr(`ch:${source}:${id}`, () => chapters(source, id), (r: any) => {
-      if (r.chapters) { setChs(r.chapters); markSeen(k(source, id), r.chapters.length); } else setErr(r.reason || "目录读不到");
+      if (r.chapters) { setErr(""); setChs(r.chapters); markSeen(k(source, id), r.chapters.length); } else setErr(r.reason || "目录读不到");
     }, 10 * 60e3).catch((e) => setErr(e.message));
   }, [source, id, tries]);
+  // 12-05: Bika 额度/超时 是暂时的 — 自动重试两次（3s、8s 后），不用他手点
+  useEffect(() => { if (!err || chs || tries >= 2) return; const t = setTimeout(() => setTries((n) => n + 1), tries ? 8000 : 3000); return () => clearTimeout(t); }, [err, chs, tries]);
   const s = it?.sources.find((x) => x.source === source && String(x.id) === String(id)) || it?.sources[0];
   const title = s?.title || pTitle || "", cover = s?.cover || pCover || (source === "JM" ? `/covers/jm/${id}` : undefined);
   const inShelf = shelf.some((b) => b.source === source && b.id === id);

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import BookReader, { BChapter, BContent, BItem } from "../lib/BookReader";
 import { api } from "../lib/api";
 import { record } from "../lib/history";
+import { cap } from "../lib/lru";
 
 type Ch = { title: string; items: BItem[]; prev: string | null; next: string | null; error?: string };
 const cache = new Map<string, Promise<Ch>>();
@@ -13,7 +14,7 @@ const get = (nid: string, cid: string) => {
   let p = cache.get(k);
   if (!p) {
     p = api<Ch>(`/api/novel/work/${nid}/chapter/${cid}`).catch((e) => ({ error: e.message || "加载失败" } as Ch));
-    cache.set(k, p); p.then((x) => x.error && cache.delete(k));
+    cache.set(k, p); cap(cache, 40); p.then((x) => x.error && cache.delete(k));
     if (cache.size > 20) cache.delete(cache.keys().next().value as string);
   }
   return p;

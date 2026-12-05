@@ -46,9 +46,11 @@ export const img = (u?: string) => (!u ? undefined : withIt(u.startsWith("http")
 
 export function catalog(p: { q?: string; metric?: string; window?: string; page: number; source?: string; inc?: string; exc?: string; extra?: Record<string, string> }, signal?: AbortSignal) {
   const w = p.window || "all", m = p.metric || "likes";
-  const qs = new URLSearchParams({ page: String(p.page), metric: w === "all" ? m : m + "_delta", window: w, q: p.q || "", exc: ["NTR", p.exc].filter(Boolean).join(","), inc: p.inc || "", source: p.source || "all" });
+  const qs = new URLSearchParams({ page: String(p.page), metric: w === "all" ? m : m + "_delta", window: w, q: p.q || "", exc: (() => { const inc = new Set((p.inc || "").split(/[,，]/).map((t) => t.trim().toLowerCase()).filter(Boolean)); return [...(p.exc || "").split(/[,，]/)].map((t) => t.trim()).filter((t) => t && !inc.has(t.toLowerCase())).join(","); })(), inc: p.inc || "", source: p.source || "all" });
   for (const [k, v] of Object.entries(p.extra || {})) if (v) qs.set(k, v);
-  return api<{ items: Item[]; more: boolean; total: number; random?: boolean }>("/api/hub/catalog?" + qs, { signal });
+  // window notes (12-05): the server says when a window is clamped or filled by 累计 — never hide that from him
+  return api<{ items: Item[]; more: boolean; total: number; random?: boolean; note?: string; window?: { note?: string } }>("/api/hub/catalog?" + qs, { signal })
+    .then((r) => ({ ...r, note: r.note || r.window?.note || undefined }));
 }
 export const work = (s: string, id: string) => api<Item>(`/api/hub/work/${encodeURIComponent(s)}/${encodeURIComponent(id)}`);
 export const chapters = (s: string, id: string) => fetchShared(`ch:${s}:${id}`, () => api<{ chapters: Chapter[]; reason?: string }>(`/api/read/${s}/${encodeURIComponent(id)}/chapters`));
@@ -67,7 +69,7 @@ export async function section(key: string, p: { metric: string; window: string; 
   const r = await api<any>(`/api/section/${key}/search?` + qs, { signal });
   // tags ride along (12-02) so a ♡ on a 正经 card records them for the 正经 taste
   const items: Item[] = (r.items || []).map((x: any) => ({ key: "Copy:" + x.id, sources: [{ source: "Copy", id: String(x.id), title: x.title, author: x.subtitle, cover: x.cover, views: typeof x.value === "number" ? x.value : null, badge: x.overlay?.bl || "", stat: x.overlay?.br?.t || "", tags: Object.fromEntries((x.tags || []).map((t: string) => [t, { state: "present" }])) } as any] }));
-  return { items, more: r.random ? !!r.more : r.page * r.size < r.total, total: r.total, random: !!r.random, facets: (r.facets || undefined) as Record<string, [string, number][]> | undefined };
+  return { items, more: r.random ? !!r.more : r.page * r.size < r.total, total: r.total, random: !!r.random, note: (r.note || r.window?.note || undefined) as string | undefined, facets: (r.facets || undefined) as Record<string, [string, number][]> | undefined };
 }
 export async function copyWork(id: string): Promise<Item> {
   const w = await api<any>(`/api/manga-main/work/${encodeURIComponent(id)}`);

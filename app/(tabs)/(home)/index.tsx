@@ -1,11 +1,11 @@
 import { MODAL_TOP } from "../../../lib/ui";
 import { FlashList } from "@shopify/flash-list";
 import { useNavigation } from "expo-router";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Modal, ActivityIndicator, Keyboard, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Alert, Modal, ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { ActionSheetIOS } from "../../../lib/sheet";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Animated, { useAnimatedStyle, withSpring } from "react-native-reanimated";
+import Animated, { SlideInDown, SlideOutDown, useAnimatedStyle, withSpring } from "react-native-reanimated";
 import { Item, catalog, fmt, img, primary, section } from "../../../lib/api";
 import { prefetchCovers } from "../../../lib/RImage";
 import { WorkLink } from "../../../lib/Card";
@@ -25,6 +25,11 @@ import { EdgeSwipe } from "../../../lib/EdgeSwipe";
 import { SectionSwipe } from "../../../lib/SectionSwipe";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { HText, clicked } from "../../../lib/searchkit";
+import { cap } from "../../../lib/lru";
+import { useFocusEffect } from "expo-router";
+import { useStore } from "../../../lib/store";
+import { useHistory } from "../../../lib/history";
+import { Combo, comboList, deleteCombo, freshCount, getHideSeen, hiddenIds, hide, isHidden, liveTotal, saveCombo, setHideSeen, setLive, unhide, updateCombo, usePrefs } from "../../../lib/prefs";
 
 type Opt = readonly [string, string];
 type Board = { key: string; label: string; ready: boolean; metrics: Opt[]; windows: Opt[]; sources?: Opt[]; sourceTitle?: string };
@@ -38,7 +43,11 @@ const BOARDS: Board[] = [
   { key: "webnovel", label: "网文", ready: false, metrics: [], windows: [] },   // 12-01: 起点 + 番茄 (lib/WebNovels)
   { key: "novel", label: "轻小说", ready: false, metrics: [], windows: [] },
 ];
-type Slot = { items: Item[]; page: number; more: boolean; at: number };
+type Slot = { items: Item[]; page: number; more: boolean; at: number; note?: string };
+// 正在火 (12-05): real 7-day gains from the hourly snapshots (likes for 黄漫, 热度 for 正经), never estimated;
+// when a window has too little data the server says so (shown under the bar).
+const HOT: Record<string, { metric: string; win: string }> = { adult: { metric: "likes", win: "7" }, normal: { metric: "hot", win: "7" } };
+const tagsOf = (s: any): string[] => Object.entries(s?.tags || {}).filter(([, v]: any) => v?.state === "present" || v === true).map(([t]) => t);
 const cache = new Map<string, Slot>();
 // JM 类型 (JM's own tags, Traditional). "nokr" = everything except 韓漫.
 const KINDS: Opt[] = [["", "全部类型"], ["nokr", "排除韩漫"], ["韓漫", "只看韩漫"], ["同人", "同人"], ["單本", "单本"], ["短篇", "短篇"]];
@@ -85,6 +94,11 @@ export default function Home() {
   const key = board.ready ? `${boardKey}|${cur.metric}|${cur.metric === "random" ? "all" : cur.win}|${cur.src}|${cur.kind || ""}|${bq.trim()}|${mfKey}${cur.metric === "random" ? "|r" + seed : ""}` : boardKey;
   const [shown, setShown] = useState<{ key: string; slot: Slot }>({ key: "", slot: { items: [], page: 0, more: true, at: 0 } });
   const slot = shown.slot;
+  // 12-05: 不感兴趣 works never show; 「隐藏看过」 also drops works he has opened (阅读历史 / 进度, synced per account)
+  usePrefs();
+  const { prog } = useStore(), { items: hist } = useHistory(), hideSeen = getHideSeen();
+  const seenSet = useMemo(() => { const x = new Set(Object.keys(prog)); for (const h of hist) if (h.kind === "manga") x.add(h.key.slice(6)); return x; }, [prog, hist]);
+  const visible = slot.items.filter((it) => { const s0 = primary(it), id = `${s0.source}:${s0.id}`; return !isHidden(id) && !(hideSeen && seenSet.has(id)); });
   const [busy, setBusy] = useState(false), [pending, setPending] = useState(1), [err, setErr] = useState("");
   const serial = useRef(0), ctrl = useRef<AbortController | null>(null), busyRef = useRef(false), keyRef = useRef(key);
   const set = (patch: Partial<{ metric: string; win: string; src: string; kind: string }>) => setSel((o) => ({ ...o, [boardKey]: { ...o[boardKey], ...patch } }));
@@ -114,7 +128,8 @@ export default function Home() {
     const k = `${b}|${sd}`; let t = tasteBySeed.current.get(k);
     if (!t) {
       const pr = profile(b === "adult" ? "adult" : "normal");
-      t = { rseed: String(sd), pref: prefParam(pr.weights), ln: String(pr.n), seen: seenList().slice(-200).join(",") };
+      const sec = b === "adult" ? "adult" : "normal";
+      t = { rseed: String(sd), pref: prefParam(pr.weights), ln: String(pr.n), seen: [...hiddenIds(sec, 60), ...seenList().slice(-200)].join(",") };
       tasteBySeed.current.set(k, t); if (tasteBySeed.current.size > 8) tasteBySeed.current.delete(tasteBySeed.current.keys().next().value as string);
     }
     return t;
@@ -143,7 +158,7 @@ export default function Home() {
     const sd = newSeed(); nextSeed.current = sd;
     const nk = k.replace(/\|r\d+$/, "|r" + sd);
     setTimeout(() => fetchPage(b, c, query, 1, new AbortController().signal, sd).then((r) => {
-      cache.set(nk, { items: r.items, page: 1, more: r.more, at: Date.now() });
+      cache.set(nk, { items: r.items, page: 1, more: r.more, at: Date.now() }); cap(cache, 60);
       warmVisible(r.items.slice(0, 9).map((it) => primary(it) as any));
     }).catch(() => {}), 800);
   };
@@ -157,8 +172,8 @@ export default function Home() {
       const r = await fetchPage(b, c, query, p, ac.signal);
       if (n !== serial.current || keyRef.current !== k) return;
       const prev = p === 1 ? [] : cache.get(k)?.items || [], seen = new Set<string>();
-      const s: Slot = { items: [...prev, ...r.items].filter((i) => !seen.has(i.key) && !!seen.add(i.key)), page: p, more: r.more, at: Date.now() };
-      cache.set(k, s); setShown({ key: k, slot: s });
+      const s: Slot = { items: [...prev, ...r.items].filter((i) => !seen.has(i.key) && !!seen.add(i.key)), page: p, more: r.more, at: Date.now(), note: (r as any).note || (p > 1 ? cache.get(k)?.note : undefined) };
+      cache.set(k, s); cap(cache, 60); setShown({ key: k, slot: s });
       prefetchCovers(r.items.map((i) => { const s0 = primary(i); return s0?.cover ? img(s0.cover) : undefined; }));
       if (c.metric === "random" && p === 1) prepNext(k, b, c, query);
     } catch (e: any) { if (n === serial.current && e?.name !== "AbortError") setErr(e.message || "加载失败"); }
@@ -174,6 +189,71 @@ export default function Home() {
     return () => clearTimeout(t);
   }, [key]);
   useEffect(() => () => ctrl.current?.abort(), []);
+  // hidden cards leave holes: keep loading until the screen is full again (bounded)
+  useEffect(() => { if (board.ready && shown.key === key && slot.more && !busyRef.current && slot.items.length && visible.length < 18 && slot.page < 15) load(slot.page + 1, key, boardKey, cur, bq.trim()); }, [visible.length, shown.key, slot.page]);
+
+  // 推荐理由 (12-05): in 随机, each card says why — the liked tags it shares — or that it is an exploration pick
+  const likeW = useMemo(() => new Map(profile(boardKey === "adult" ? "adult" : "normal").weights.filter(([, x]) => x > 0)), [boardKey, seed]);
+  const reason = (s0: any) => { const hits = tagsOf(s0).filter((t) => likeW.has(t)).sort((a, b) => likeW.get(b)! - likeW.get(a)!).slice(0, 2);
+    return hits.length ? { t: "因为你喜欢 " + hits.join("·"), on: true } : { t: likeW.size ? "随机探索" : "随机", on: false }; };
+
+  // 不感兴趣 (long-press a card), with 撤销
+  const [undo, setUndo] = useState<{ label: string; run: () => void } | null>(null), undoT = useRef<any>(null);
+  const offerUndo = (label: string, run: () => void) => { clearTimeout(undoT.current); setUndo({ label, run }); undoT.current = setTimeout(() => setUndo(null), 5000); };
+  const cardMenu = (s0: any) => { haptic.long(); ActionSheetIOS.showActionSheetWithOptions({ title: s0.title, message: "不感兴趣：这部以后不再出现，随机也会少推同类标签", options: ["不感兴趣", "取消"], destructiveButtonIndex: 0, cancelButtonIndex: 1, userInterfaceStyle: "dark" }, (i) => {
+    if (i !== 0) return; const id = `${s0.source}:${s0.id}`;
+    haptic.warn(); hide(id, { sec: boardKey === "adult" ? "adult" : "normal", title: s0.title, tags: tagsOf(s0) });
+    offerUndo(`已隐藏「${s0.title}」`, () => unhide(id)); }); };
+
+  // 保存的筛选组合 + 「新 N」 (12-05): N = works now matching the combo's filters minus the count when he last opened it
+  const combos = comboList();
+  const sig = (b: string, c: { metric: string; win: string; src: string; kind?: string }, ai?: string[], m?: { region?: string; status?: string; rated?: string; inc: string[] }) =>
+    [b, c.metric, c.metric === "random" ? "all" : c.win, c.src || "", c.kind || "", b === "adult" ? [...(ai || [])].sort().join(",") : "", b === "normal" ? [m?.region || "", m?.status || "", m?.rated || "", [...(m?.inc || [])].sort().join(",")].join("|") : ""].join("#");
+  const curSig = board.ready ? sig(boardKey, cur, aInc, mf) : "";
+  const comboTotal = async (c: Combo): Promise<number> => {
+    if (c.board === "normal") return (await section("manga_main", { metric: "score", window: "all", page: 1, extra: { region: c.mf?.region || "", status: c.mf?.status || "", rated: c.mf?.rated || "", inc: (c.mf?.inc || []).join(",") } })).total;
+    const k: { inc?: string; exc?: string } = c.sel.src === "JM" ? kindParams(c.sel.kind || "") : {};
+    const inc = [...(c.aInc || []), ...(k.inc ? [k.inc] : [])].join(",");
+    return (await catalog({ metric: "likes", window: "all", page: 1, source: c.sel.src, ...(inc ? { inc } : {}), ...(k.exc ? { exc: k.exc } : {}) })).total;
+  };
+  const refreshCombos = async () => { for (const c of comboList()) { const l = liveTotal(c.id); if (l && Date.now() - l.at < 30 * 60e3) continue;
+    try { const t = await comboTotal(c); setLive(c.id, t); if (c.seenTotal == null) updateCombo(c.id, { seenTotal: t }); } catch {} } };
+  useFocusEffect(useCallback(() => { refreshCombos(); }, [combos.length]));
+  const openCombo = (c: Combo) => {
+    haptic.select(); setQ(""); setDrill(false); setBoardKey(c.board); setSel((o) => ({ ...o, [c.board]: { ...c.sel } }));
+    if (c.board === "adult") setAInc(c.aInc || []); else setMf(c.mf || { inc: [] });
+    if (c.sel.metric === "random") rollSeed();
+    const l = liveTotal(c.id); updateCombo(c.id, { seenAt: Date.now(), ...(l ? { seenTotal: l.total } : {}) });
+    comboTotal(c).then((t) => { setLive(c.id, t); updateCombo(c.id, { seenTotal: t }); }).catch(() => {});
+  };
+  const comboName = () => {
+    const m = board.metrics.find(([k]) => k === cur.metric)?.[1] || "", w = cur.metric !== "random" && cur.win !== "all" ? board.windows.find(([k]) => k === cur.win)?.[1] : "";
+    const bits = boardKey === "adult" ? [cur.src !== "all" ? cur.src : "", cur.src === "JM" && cur.kind ? KINDS.find(([k]) => k === cur.kind)?.[1] : "", ...aInc]
+      : [mf.region, mf.status, mf.rated === "1" ? "有评分" : mf.rated ? "暂无评分" : "", ...mf.inc];
+    return [board.label, ...bits.filter(Boolean), m, w].filter(Boolean).join("·").slice(0, 40);
+  };
+  const addCombo = () => {
+    const make = (name: string) => { const c = saveCombo({ name: name.trim() || comboName(), board: boardKey as "adult" | "normal", sel: { ...cur }, aInc: boardKey === "adult" ? [...aInc] : undefined, mf: boardKey === "normal" ? { ...mf, inc: [...mf.inc] } : undefined });
+      haptic.select(); comboTotal(c).then((t) => { setLive(c.id, t); updateCombo(c.id, { seenTotal: t }); }).catch(() => {}); };
+    if (Platform.OS === "ios") Alert.prompt("保存这个筛选组合", "起个名字（留空就用自动名）", [{ text: "取消", style: "cancel" }, { text: "保存", onPress: (v?: string) => make(v || "") }], "plain-text", comboName());
+    else make(comboName());
+  };
+  const comboMenu = (c: Combo) => { haptic.long(); ActionSheetIOS.showActionSheetWithOptions({ title: c.name, options: [...(Platform.OS === "ios" ? ["重命名"] : []), "用当前筛选覆盖", "删除这个组合", "取消"], destructiveButtonIndex: Platform.OS === "ios" ? 2 : 1, cancelButtonIndex: Platform.OS === "ios" ? 3 : 2, userInterfaceStyle: "dark" }, (i) => {
+    const o = Platform.OS === "ios" ? i : i + 1;
+    if (o === 0) Alert.prompt("重命名", undefined, [{ text: "取消", style: "cancel" }, { text: "好", onPress: (v?: string) => v?.trim() && updateCombo(c.id, { name: v.trim() }) }], "plain-text", c.name);
+    if (o === 1 && board.ready && (boardKey === "adult" || boardKey === "normal")) { updateCombo(c.id, { board: boardKey as "adult" | "normal", sel: { ...cur }, aInc: boardKey === "adult" ? [...aInc] : undefined, mf: boardKey === "normal" ? { ...mf, inc: [...mf.inc] } : undefined, seenTotal: undefined }); setTimeout(refreshCombos, 50); }
+    if (o === 2) { haptic.warn(); deleteCombo(c.id); offerUndo(`已删除组合「${c.name}」`, () => saveCombo({ name: c.name, board: c.board, sel: c.sel, aInc: c.aInc, mf: c.mf, seenTotal: c.seenTotal })); }
+  }); };
+  const chip = (label: string, on: boolean, onPress: () => void, onLongPress?: () => void, badge?: number) => (
+    <Press key={label} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={{ marginRight: 6, backgroundColor: on ? C.accentBg : C.card, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6, flexDirection: "row", alignItems: "center" }}>
+      <Text numberOfLines={1} style={{ color: on ? "#fff" : C.text, fontSize: 13, fontWeight: "600", maxWidth: 180 }}>{label}</Text>
+      {!!badge && <Text style={{ marginLeft: 5, backgroundColor: "#ff375f", color: "#fff", fontSize: 11, fontWeight: "700", paddingHorizontal: 5, paddingVertical: 1, borderRadius: 8, overflow: "hidden" }}>新 {badge}</Text>}
+    </Press>);
+  const hot = HOT[boardKey], isHot = !!hot && cur.metric === hot.metric && cur.win === hot.win;
+
+  const listRef = useRef<any>(null), topKey = useRef("");
+  // switching boards/filters keeps the list mounted (no remount flash) but jumps back to the top
+  useEffect(() => { if (shown.key && shown.key !== topKey.current) { topKey.current = shown.key; listRef.current?.scrollToOffset?.({ offset: 0, animated: false }); } }, [shown.key]);
 
   const tabs = (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 10 }}>
@@ -220,6 +300,15 @@ export default function Home() {
           <View style={{ width: 22, marginLeft: 4, alignItems: "center" }}>{busy ? <ActivityIndicator size="small" color={C.dim} /> : null}</View>
         </View>
       )}
+      {board.ready && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginTop: 8 }}>
+          {chip("🔥 正在火", isHot, () => { haptic.select(); set(isHot ? { win: "all" } : { ...hot }); })}
+          {chip(hideSeen ? "✓ 隐藏看过" : "隐藏看过", hideSeen, () => { haptic.select(); setHideSeen(!hideSeen); })}
+          {combos.map((c) => chip(c.name, sig(c.board, c.sel, c.aInc, c.mf) === curSig, () => openCombo(c), () => comboMenu(c), freshCount(c)))}
+          {chip("＋ 存组合", false, addCombo)}
+        </ScrollView>
+      )}
+      {!!slot.note && cur.metric !== "random" && cur.win !== "all" && <Text style={{ color: C.dim, fontSize: 12, marginTop: 8 }}>ⓘ {slot.note}</Text>}
       {!!err && <Press onPress={() => load(1, key, boardKey, cur, bq.trim())} style={{ marginTop: 10 }}><Text style={{ color: "#ff453a" }}>{err} · 点此重试</Text></Press>}
     </View>
   );
@@ -237,7 +326,7 @@ export default function Home() {
     </Pressable>
   );
   return wrap(<View style={{ flex: 1 }}>
-    <FlashList key={shown.key} data={slot.items} numColumns={cols} keyExtractor={(i) => i.key}
+    <FlashList ref={listRef} key={"c" + cols} data={visible} numColumns={cols} keyExtractor={(i) => i.key}
       onViewableItemsChanged={warmCb} viewabilityConfig={VIEW_CFG}
       contentInsetAdjustmentBehavior="automatic" keyboardDismissMode="on-drag"
       style={{ backgroundColor: C.bg }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: TAB_PAD }}
@@ -252,10 +341,11 @@ export default function Home() {
         const stat = s.stat || fmt(cur?.metric === "views" ? s.views : s.likes);
         return (
           <View style={{ width: cw, marginBottom: 14, marginLeft: index % cols ? 10 : 0 }}>
-            <WorkLink source={s.source} id={s.id} onOpen={() => bq.trim() && clicked(bq, item.key)}>
+            <WorkLink source={s.source} id={s.id} onOpen={() => bq.trim() && clicked(bq, item.key)} onLongPress={() => cardMenu(s)}>
               <Cover uri={s.cover} title={s.title} w={cw} />
               <HText text={s.title} hl={(item as any).hl} q={bq} numberOfLines={2} style={{ color: C.text, fontSize: 13, marginTop: 6, height: 34 }} />
               <Text numberOfLines={1} style={{ color: C.dim, fontSize: 11 }}>{(item as any).fuzzy ? "近似匹配 · " : ""}{boardKey === "adult" && cur.src === "all" ? s.source + " · " : ""}{s.badge ? s.badge + " · " : ""}{stat}</Text>
+              {cur.metric === "random" && (() => { const r = reason(s); return <Text numberOfLines={1} style={{ color: r.on ? C.accent : C.dim, fontSize: 11 }}>{r.t}</Text>; })()}
             </WorkLink>
             <View style={{ position: "absolute", top: 2, right: 2, backgroundColor: "rgba(0,0,0,0.45)", borderRadius: 16 }}>
               <Heart id={`${s.source}:${s.id}`} size={16} info={{ kind: "manga", sec: boardKey === "adult" ? "adult" : "normal", src: s.source, title: s.title, tags: Object.entries(s.tags || {}).filter(([, v]: any) => v?.state === "present" || v === true).map(([t]) => t), people: s.author ? [s.author] : [] }} />
@@ -265,6 +355,13 @@ export default function Home() {
       }}
     />
     {dice}
+    {undo && (
+      <Animated.View entering={SlideInDown.springify().damping(18)} exiting={SlideOutDown.duration(180)}
+        style={{ position: "absolute", left: 16, right: 16, bottom: 80, backgroundColor: "#2c2c2e", borderRadius: 14, paddingVertical: 12, paddingHorizontal: 16, flexDirection: "row", alignItems: "center" }}>
+        <Text numberOfLines={1} style={{ color: C.text, flex: 1 }}>{undo.label}</Text>
+        <Press onPress={() => { undo.run(); haptic.select(); setUndo(null); }}><Text style={{ color: C.accent, fontWeight: "700", marginLeft: 12 }}>撤销</Text></Press>
+      </Animated.View>
+    )}
     {board.ready && (boardKey === "adult" || boardKey === "normal") && <EdgeSwipe onOpen={() => (boardKey === "adult" ? setAsheet(true) : setFsheet(true))} />}
     {boardKey === "adult" && <MangaFilter open={asheet} inc={aInc} onChange={setAInc} onClose={() => setAsheet(false)} />}
     {fsheet && <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setFsheet(false)}>

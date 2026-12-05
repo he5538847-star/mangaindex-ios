@@ -4,6 +4,7 @@
 // Seen list: recently shown items (cooldown) so 随机 doesn't keep showing the same ones.
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Sec, allLikes, normId, secOf } from "./likes";
+import { dislikes } from "./prefs";
 
 const HALF_LIFE_DAYS = 60, TOP = 30;
 const GENERIC = new Set(["中字", "高清", "全集", "完结", "连载", "汉化", "無修正", "无码", "有码", "AI"]);
@@ -19,8 +20,12 @@ export function profile(sec: Sec, src?: (s: string) => boolean) {
     const d = Math.pow(0.5, (now - l.t) / 86400e3 / HALF_LIFE_DAYS) / tags.length;
     for (const t of tags) w.set(t, (w.get(t) || 0) + d);
   }
-  const top = [...w.entries()].sort((a, b) => b[1] - a[1]).slice(0, TOP), mx = top[0]?.[1] || 1;
-  return { n, weights: top.map(([t, x]) => [t, Math.round((x / mx) * 1000) / 1000] as [string, number]) };
+  // 12-05 不感兴趣: each hidden work pulls its tags down (same decay); net weight < 0 → sent as a negative pref
+  for (const [t, x] of dislikes(sec)) if (!GENERIC.has(t)) w.set(t, (w.get(t) || 0) - x);
+  const pos = [...w.entries()].filter(([, x]) => x > 0).sort((a, b) => b[1] - a[1]).slice(0, TOP), mx = pos[0]?.[1] || 1;
+  const neg = [...w.entries()].filter(([, x]) => x < 0).sort((a, b) => a[1] - b[1]).slice(0, 10);
+  const r = (x: number) => Math.max(-1000, Math.round((x / mx) * 1000) / 1000) || (x > 0 ? 0.001 : -0.001);
+  return { n, weights: [...pos, ...neg].map(([t, x]) => [t, r(x)] as [string, number]) };
 }
 export const prefParam = (ws: [string, number][]) => ws.map(([t, x]) => `${t.replace(/[,:]/g, " ")}:${x}`).join(",");
 

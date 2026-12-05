@@ -65,10 +65,10 @@ export default function VideoScreen() {
     const hv = setInterval(() => { if (alive.current) hist(); }, 5000);
     api<any>(`/api/video/item/${id}`).then((x) => {
       setD(x); setFav(!!x.faved);
-      const tag = (x.tags || []).find((t: string) => !["中字", "单体", "独家", "NTR"].includes(t));
+      const tag = (x.tags || []).find((t: string) => !["中字", "单体", "独家"].includes(t));
       const qs = new URLSearchParams({ metric: src === "mrds" || src === "cg51" ? "new" : "score", window: "all", page: "1", src, q: "" });
       if (x.actresses?.[0]) qs.set("actress", x.actresses[0]); else if (tag) qs.set("inc", tag);
-      api<any>(`/api/section/video/search?${qs}`).then((r) => setRel((r.items || []).map(toVideo).filter((v: Video) => v.id !== id && !v.tags.includes("NTR")).slice(0, 10))).catch(() => {});
+      api<any>(`/api/section/video/search?${qs}`).then((r) => setRel((r.items || []).map(toVideo).filter((v: Video) => v.id !== id).slice(0, 10))).catch(() => {});
       const e = ep(x.title || "");
       if (e && e.stem.length >= 2) api<any>(`/api/section/video/search?${new URLSearchParams({ metric: "new", window: "all", page: "1", src, q: e.stem })}`).then((r) => {
         const all = (r.items || []).map(toVideo);
@@ -155,7 +155,7 @@ export default function VideoScreen() {
           {!!(d.javdb || d.fanza) && <Row k="评分" v={<Text style={{ color: C.text, fontSize: 13 }}>{[d.javdb ? `JavDB ${d.javdb}/5 (${num(d.javdb_n)})` : "", d.fanza ? `FANZA ${d.fanza}/5 (${num(d.fanza_n)})` : ""].filter(Boolean).join("   ")}</Text>} />}
         </View>}
 
-        {!!d?.tags?.length && <View style={{ flexDirection: "row", flexWrap: "wrap", marginTop: 16 }}>{d.tags.filter((t: string) => t !== "NTR").map((t: string) => chip("#" + t, () => filter("inc", t), t))}</View>}
+        {!!d?.tags?.length && <View style={{ flexDirection: "row", flexWrap: "wrap", marginTop: 16 }}>{d.tags.map((t: string) => chip("#" + t, () => filter("inc", t), t))}</View>}
 
         {!!d?.desc && <Press scale={1} onPress={() => setMore(!more)} style={{ marginTop: 8 }}>
           <Text numberOfLines={more ? undefined : 3} style={{ color: C.dim, fontSize: 13, lineHeight: 20 }}>{String(d.desc).replace(/\r/g, "").replace(/\n{2,}/g, "\n")}</Text>
