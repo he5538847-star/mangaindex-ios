@@ -13,11 +13,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Resolve app ref (including short commit SHA)
+        id: app_commit
+        env:
+          GH_TOKEN: ${{ secrets.APP_REPO_TOKEN }}
+          APP_REF: ${{ inputs.app_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          SHA=$(gh api "repos/he5538847-star/mangaindex-app/commits/$APP_REF" --jq .sha)
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
       - name: Check out mangaindex-app
         uses: actions/checkout@v4
         with:
           repository: he5538847-star/mangaindex-app
-          ref: ${{ inputs.app_ref || 'main' }}
+          ref: ${{ steps.app_commit.outputs.sha }}
           token: ${{ secrets.APP_REPO_TOKEN }}
           path: _app
 
