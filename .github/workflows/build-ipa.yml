@@ -1,15 +1,46 @@
 name: Build unsigned IPA
 on:
   workflow_dispatch:
+    inputs:
+      app_ref:
+        description: "mangaindex-app 的分支/标签/提交（默认 main）"
+        required: false
+        default: main
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check out mangaindex-app
+        uses: actions/checkout@v4
+        with:
+          repository: he5538847-star/mangaindex-app
+          ref: ${{ inputs.app_ref || 'main' }}
+          token: ${{ secrets.APP_REPO_TOKEN }}
+          path: _app
+
+      - name: Overlay app code (keep .github / MangaIndex / Dummy / project.yml / ci)
+        id: overlay
+        run: |
+          set -euo pipefail
+          for d in app lib assets; do
+            test -d "_app/$d"
+            rsync -a --delete "_app/$d/" "$d/"
+          done
+          for f in app.json package.json package-lock.json eas.json tsconfig.json .npmrc; do
+            if [ -f "_app/$f" ]; then cp "_app/$f" "$f"; fi
+          done
+          SHA=$(git -C _app rev-parse --short=7 HEAD)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "date=$(TZ=Asia/Shanghai date +%Y%m%d-%H%M)" >> "$GITHUB_OUTPUT"
+          rm -rf _app
+          echo "== overlaid mangaindex-app @ $SHA"
+
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Generate project
+      - name: Generate project (postGenCommand runs ci-ipa.sh = real Expo build)
         run: xcodegen generate
       - name: Build
         run: |
@@ -19,12 +50,14 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 60
       - name: Package IPA
         run: |
+          set -euo pipefail
+          test -f build/Build/Products/Release-iphoneos/MangaIndex.app/main.jsbundle
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/MangaIndex.app Payload/
           zip -qry MangaIndex-unsigned.ipa Payload
           ls -la MangaIndex-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: MangaIndex-unsigned-ipa
+          name: MangaIndex-${{ steps.overlay.outputs.date }}-${{ steps.overlay.outputs.sha }}-unsigned-ipa
           path: MangaIndex-unsigned.ipa
           retention-days: 30
